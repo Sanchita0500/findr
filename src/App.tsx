@@ -69,12 +69,14 @@ export default function App() {
   const frameRef = useRef<number | null>(null)
   const cancelledRef = useRef(false)
   const lastDetectionRef = useRef(0)
+  const geminiBusyRef = useRef(false)
   const [query, setQuery] = useState('')
   const [boxes, setBoxes] = useState<Box[]>([])
   const [loading, setLoading] = useState(false)
   const [demoMode, setDemoMode] = useState(false)
   const [cameraReady, setCameraReady] = useState(false)
   const [modelReady, setModelReady] = useState(false)
+  const [geminiReady, setGeminiReady] = useState(false)
   const [error, setError] = useState('')
   const [elapsed, setElapsed] = useState(0)
   const [lastSeen, setLastSeen] = useState('Type an object to begin')
@@ -175,6 +177,52 @@ export default function App() {
     setLastSeen(query.trim() ? (matchesTarget('glasses', query) ? 'Glasses found nearby' : `Demo search for “${query.trim()}”`) : 'Type an object to highlight it')
   }, [query, stopScan])
 
+  const askGemini = useCallback(async () => {
+    const video = videoRef.current
+    if (!video || !cameraReady || !query.trim() || geminiBusyRef.current || video.readyState < 2) return
+    geminiBusyRef.current = true
+    try {
+      const canvas = document.createElement('canvas')
+      const maxWidth = 640
+      const scale = Math.min(1, maxWidth / video.videoWidth)
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
+      const context = canvas.getContext('2d')
+      if (!context) return
+      context.drawImage(video, 0, 0, canvas.width, canvas.height)
+      const image = canvas.toDataURL('image/jpeg', 0.62)
+      const response = await fetch('/api/locate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image, target: query.trim() }),
+      })
+      if (!response.ok) throw new Error('Gemini vision is not configured')
+      const result = await response.json() as { matches?: Box[] }
+      setGeminiReady(true)
+      const matches = (result.matches ?? []).map((box) => ({
+        ...box,
+        left: box.left * video.videoWidth,
+        top: box.top * video.videoHeight,
+        width: box.width * video.videoWidth,
+        height: box.height * video.videoHeight,
+      }))
+      setBoxes((current) => [...matches, ...current.filter((box) => !box.id.startsWith('gemini-'))])
+      const found = matches[0]
+      setLastSeen(found ? `${found.label} found nearby` : `Looking for “${query.trim()}”…`)
+    } catch {
+      setGeminiReady(false)
+    } finally {
+      geminiBusyRef.current = false
+    }
+  }, [cameraReady, query])
+
+  useEffect(() => {
+    if (!cameraReady || !query.trim()) return
+    void askGemini()
+    const timer = window.setInterval(() => void askGemini(), 1100)
+    return () => window.clearInterval(timer)
+  }, [askGemini, cameraReady, query])
+
   useEffect(() => {
     if (!demoMode) return
     setBoxes(DEMO_BOXES.map((box) => ({ ...box, isTarget: matchesTarget(box.label, query), color: matchesTarget(box.label, query) ? TARGET_COLOR : '#ffffff' })))
@@ -209,7 +257,7 @@ export default function App() {
       <section className="hero-copy"><div className="eyebrow">LIVE OBJECT SEARCH</div><h1>Search the room.<br /><em>Find what matters.</em></h1><p>Describe anything you are looking for, then point your camera around. Findr highlights matching objects as you move.</p></section>
       <section className="workspace">
         <div className="scanner-card">
-          <div className="scanner-header"><div className="live-label"><span className="live-pulse" /> {demoMode ? 'DEMO SCENE' : cameraReady ? 'LIVE CAMERA' : loading ? 'LOADING VISION' : 'READY TO SCAN'}</div><div className="scan-meta"><span>{modelReady ? 'AI MODEL ONLINE' : 'AI MODEL STANDBY'}</span><span className="battery">◒ 86%</span></div></div>
+          <div className="scanner-header"><div className="live-label"><span className="live-pulse" /> {demoMode ? 'DEMO SCENE' : cameraReady ? 'LIVE CAMERA' : loading ? 'LOADING VISION' : 'READY TO SCAN'}</div><div className="scan-meta"><span>{geminiReady ? 'GEMINI VISION ON' : modelReady ? 'LOCAL MODEL ON' : 'VISION STANDBY'}</span><span className="battery">◒ 86%</span></div></div>
           <div className={`viewfinder ${demoMode ? 'is-demo' : ''} ${cameraReady ? 'is-live' : ''}`}>
             <video ref={videoRef} className="camera-feed" muted playsInline />
             {demoMode && <div className="demo-room" aria-label="Demo room with laptop, bottle, backpack and glasses"><div className="demo-window" /><div className="demo-table" /><div className="demo-laptop-shape" /><div className="demo-bottle-shape" /><div className="demo-backpack-shape" /><div className="demo-glasses-shape"><i /><i /></div><span className="demo-caption">A sample desk — type a target to highlight it</span></div>}

@@ -1,0 +1,111 @@
+type ApiRequest = {
+  method?: string
+  body?: unknown
+}
+
+type ApiResponse = {
+  status: (code: number) => ApiResponse
+  json: (body: unknown) => void
+}
+
+const schema = {
+  type: 'OBJECT',
+  properties: {
+    matches: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          label: { type: 'STRING' },
+          confidence: { type: 'NUMBER' },
+          box: {
+            type: 'OBJECT',
+            properties: {
+              x: { type: 'NUMBER' },
+              y: { type: 'NUMBER' },
+              width: { type: 'NUMBER' },
+              height: { type: 'NUMBER' },
+            },
+            required: ['x', 'y', 'width', 'height'],
+          },
+        },
+        required: ['label', 'confidence', 'box'],
+      },
+    },
+  },
+  required: ['matches'],
+}
+
+function clamp(value: unknown, fallback = 0) {
+  const number = typeof value === 'number' && Number.isFinite(value) ? value : fallback
+  return Math.min(1, Math.max(0, number))
+}
+
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' })
+
+  const apiKey = process.env.GEMINI_API_KEY
+  if (!apiKey) return res.status(503).json({ error: 'GEMINI_API_KEY is not configured' })
+
+  const body = (req.body ?? {}) as { image?: unknown; target?: unknown }
+  const image = typeof body.image === 'string' ? body.image : ''
+  const target = typeof body.target === 'string' ? body.target.trim() : ''
+  if (!image || !target) return res.status(400).json({ error: 'image and target are required' })
+
+  const imageData = image.includes(',') ? image.split(',')[1] : image
+  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+  const prompt = [
+    `Find every visible instance of: “${target}”.`,
+    'This is a physical search task. Match the description by appearance, color, shape, and context.',
+    'Do not guess or hallucinate an object that is not visible. Return an empty matches array when unsure.',
+    'For each match, return one bounding box with x, y, width, and height normalized from 0 to 1 relative to the image.',
+    'Return only the requested JSON structure.',
+  ].join(' ')
+
+  try {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: 'image/jpeg', data: imageData } },
+          ],
+        }],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        },
+      }),
+    })
+
+    if (!response.ok) {
+      const message = await response.text()
+      return res.status(502).json({ error: `Gemini request failed: ${message.slice(0, 300)}` })
+    }
+
+    const result = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }
+    const text = result.candidates?.[0]?.content?.parts?.[0]?.text
+    if (!text) return res.status(502).json({ error: 'Gemini returned no structured result' })
+
+    const parsed = JSON.parse(text) as { matches?: Array<{ label?: unknown; confidence?: unknown; box?: Record<string, unknown> }> }
+    const matches = (parsed.matches ?? []).slice(0, 5).map((match, index) => ({
+      id: `gemini-${index}`,
+      label: typeof match.label === 'string' ? match.label : target,
+      score: clamp(match.confidence, 0.6),
+      left: clamp(match.box?.x),
+      top: clamp(match.box?.y),
+      width: clamp(match.box?.width),
+      height: clamp(match.box?.height),
+      isTarget: true,
+      color: '#c7ff4a',
+    })).filter((match) => match.width > 0.01 && match.height > 0.01)
+
+    return res.status(200).json({ matches })
+  } catch (error) {
+    return res.status(500).json({ error: error instanceof Error ? error.message : 'Vision request failed' })
+  }
+}
