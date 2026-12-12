@@ -175,7 +175,7 @@ export default function App() {
     cancelledRef.current = false
     setDemoMode(true)
     setBoxes(DEMO_BOXES.map((box) => ({ ...box, isTarget: matchesTarget(box.label, query), color: matchesTarget(box.label, query) ? TARGET_COLOR : '#ffffff' })))
-    setLastSeen(query.trim() ? (matchesTarget('glasses', query) ? 'Glasses found nearby' : `Demo search for “${query.trim()}”`) : 'Type an object to highlight it')
+    setLastSeen(query.trim() ? (matchesTarget('glasses', query) ? 'Yes — glasses is here' : `Demo search for “${query.trim()}”`) : 'Type an object to highlight it')
   }, [query, stopScan])
 
   const askGemini = useCallback(async () => {
@@ -227,7 +227,7 @@ export default function App() {
   useEffect(() => {
     if (!demoMode) return
     setBoxes(DEMO_BOXES.map((box) => ({ ...box, isTarget: matchesTarget(box.label, query), color: matchesTarget(box.label, query) ? TARGET_COLOR : '#ffffff' })))
-    setLastSeen(query.trim() ? (matchesTarget('glasses', query) ? 'Glasses found nearby' : `Demo search for “${query.trim()}”`) : 'Type an object to highlight it')
+    setLastSeen(query.trim() ? (matchesTarget('glasses', query) ? 'Yes — glasses is here' : `Demo search for “${query.trim()}”`) : 'Type an object to highlight it')
   }, [demoMode, query])
 
   useEffect(() => () => {
