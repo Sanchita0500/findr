@@ -55,7 +55,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (!image || !target) return res.status(400).json({ error: 'image and target are required' })
 
   const imageData = image.includes(',') ? image.split(',')[1] : image
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+  const configuredModel = process.env.GEMINI_MODEL?.trim()
+  const modelCandidates = [...new Set([configuredModel || 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'])]
   const prompt = [
     `Find every visible instance of: “${target}”.`,
     'This is a physical search task. Match the description by appearance, color, shape, and context.',
@@ -65,27 +66,35 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   ].join(' ')
 
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{
-          role: 'user',
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: 'image/jpeg', data: imageData } },
-          ],
-        }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-          responseSchema: schema,
-        },
-      }),
+    const requestBody = JSON.stringify({
+      contents: [{
+        role: 'user',
+        parts: [
+          { text: prompt },
+          { inline_data: { mime_type: 'image/jpeg', data: imageData } },
+        ],
+      }],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema: schema,
+      },
     })
 
-    if (!response.ok) {
-      const message = await response.text()
+    let response: Response | undefined
+    let fallbackError = ''
+    for (const model of modelCandidates) {
+      response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: requestBody,
+      })
+      if (response.ok || response.status !== 404) break
+      fallbackError = await response.text()
+    }
+
+    if (!response || !response.ok) {
+      const message = fallbackError || (response ? await response.text() : 'No response from Gemini')
       return res.status(502).json({ error: `Gemini request failed: ${message.slice(0, 300)}` })
     }
 
