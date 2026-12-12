@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FilesetResolver, ObjectDetector, type Detection } from '@mediapipe/tasks-vision'
+import type { Detection, ObjectDetector } from '@mediapipe/tasks-vision'
 
 type Box = {
   id: string
@@ -120,6 +120,7 @@ export default function App() {
   const loadModel = useCallback(async () => {
     if (detectorRef.current) return true
     try {
+      const { FilesetResolver, ObjectDetector } = await import('@mediapipe/tasks-vision')
       const vision = await FilesetResolver.forVisionTasks(WASM_URL)
       detectorRef.current = await ObjectDetector.createFromOptions(vision, {
         baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
