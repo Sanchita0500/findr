@@ -17,6 +17,8 @@ const TARGET_COLOR = '#c7ff4a'
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.tflite'
 const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm'
 const GEMINI_HOLD_MS = 4200
+const GEMINI_JUMP_DISTANCE = 0.22
+const GEMINI_CANDIDATE_DISTANCE = 0.14
 
 const DEMO_BOXES: Box[] = [
   { id: 'demo-laptop', label: 'laptop', score: 0.98, left: 12, top: 25, width: 29, height: 25, color: '#ffb45f' },
@@ -63,6 +65,16 @@ function detectionToBox(detection: Detection, index: number, targetText: string)
   }
 }
 
+function boxCenterDistance(first: Box, second: Box, videoWidth: number, videoHeight: number) {
+  const firstCenterX = first.left + first.width / 2
+  const firstCenterY = first.top + first.height / 2
+  const secondCenterX = second.left + second.width / 2
+  const secondCenterY = second.top + second.height / 2
+  const dx = (firstCenterX - secondCenterX) / videoWidth
+  const dy = (firstCenterY - secondCenterY) / videoHeight
+  return Math.hypot(dx, dy)
+}
+
 export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const viewfinderRef = useRef<HTMLDivElement>(null)
@@ -74,6 +86,8 @@ export default function App() {
   const geminiBusyRef = useRef(false)
   const geminiMatchRef = useRef<Box | null>(null)
   const geminiLastSeenRef = useRef(0)
+  const geminiCandidateRef = useRef<Box | null>(null)
+  const geminiCandidateCountRef = useRef(0)
   const [query, setQuery] = useState('')
   const [boxes, setBoxes] = useState<Box[]>([])
   const [loading, setLoading] = useState(false)
@@ -96,6 +110,8 @@ export default function App() {
     setLoading(false)
     geminiMatchRef.current = null
     geminiLastSeenRef.current = 0
+    geminiCandidateRef.current = null
+    geminiCandidateCountRef.current = 0
     setBoxes([])
     setLastSeen(query.trim() ? `Scan paused for “${query.trim()}”` : 'Scan paused')
   }, [query])
@@ -219,8 +235,31 @@ export default function App() {
       }))
       const found = matches[0]
       if (found) {
-        geminiMatchRef.current = found
-        geminiLastSeenRef.current = Date.now()
+        const now = Date.now()
+        const current = geminiMatchRef.current && now - geminiLastSeenRef.current < GEMINI_HOLD_MS
+          ? geminiMatchRef.current
+          : null
+
+        if (!current || boxCenterDistance(current, found, video.videoWidth, video.videoHeight) < GEMINI_JUMP_DISTANCE) {
+          geminiMatchRef.current = found
+          geminiLastSeenRef.current = now
+          geminiCandidateRef.current = null
+          geminiCandidateCountRef.current = 0
+        } else {
+          const candidate = geminiCandidateRef.current
+          if (candidate && boxCenterDistance(candidate, found, video.videoWidth, video.videoHeight) < GEMINI_CANDIDATE_DISTANCE) {
+            geminiCandidateCountRef.current += 1
+          } else {
+            geminiCandidateRef.current = found
+            geminiCandidateCountRef.current = 1
+          }
+          if (geminiCandidateCountRef.current >= 2) {
+            geminiMatchRef.current = found
+            geminiLastSeenRef.current = now
+            geminiCandidateRef.current = null
+            geminiCandidateCountRef.current = 0
+          }
+        }
       }
       const heldGemini = geminiMatchRef.current && Date.now() - geminiLastSeenRef.current < GEMINI_HOLD_MS
         ? geminiMatchRef.current
@@ -238,6 +277,8 @@ export default function App() {
   useEffect(() => {
     geminiMatchRef.current = null
     geminiLastSeenRef.current = 0
+    geminiCandidateRef.current = null
+    geminiCandidateCountRef.current = 0
   }, [query])
 
   useEffect(() => {
