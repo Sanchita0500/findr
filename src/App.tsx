@@ -16,6 +16,7 @@ type Box = {
 const TARGET_COLOR = '#c7ff4a'
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.tflite'
 const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm'
+const GEMINI_HOLD_MS = 4200
 
 const DEMO_BOXES: Box[] = [
   { id: 'demo-laptop', label: 'laptop', score: 0.98, left: 12, top: 25, width: 29, height: 25, color: '#ffb45f' },
@@ -70,6 +71,8 @@ export default function App() {
   const cancelledRef = useRef(false)
   const lastDetectionRef = useRef(0)
   const geminiBusyRef = useRef(false)
+  const geminiMatchRef = useRef<Box | null>(null)
+  const geminiLastSeenRef = useRef(0)
   const [query, setQuery] = useState('')
   const [boxes, setBoxes] = useState<Box[]>([])
   const [loading, setLoading] = useState(false)
@@ -90,6 +93,8 @@ export default function App() {
     if (videoRef.current) videoRef.current.srcObject = null
     setCameraReady(false)
     setLoading(false)
+    geminiMatchRef.current = null
+    geminiLastSeenRef.current = 0
     setBoxes([])
     setLastSeen(query.trim() ? `Scan paused for “${query.trim()}”` : 'Scan paused')
   }, [query])
@@ -108,8 +113,12 @@ export default function App() {
       const next = result.detections
         .map((item, index) => detectionToBox(item, index, query))
         .filter((item): item is Box => item !== null && item.score > 0.35)
-      setBoxes(next)
-      const found = next.find((box) => box.isTarget)
+      const heldGemini = geminiMatchRef.current && Date.now() - geminiLastSeenRef.current < GEMINI_HOLD_MS
+        ? [geminiMatchRef.current]
+        : []
+      if (!heldGemini.length) geminiMatchRef.current = null
+      setBoxes([...next, ...heldGemini])
+      const found = next.find((box) => box.isTarget) ?? heldGemini[0]
       setLastSeen(found ? `Yes — ${found.label} is here` : `Looking for “${query.trim()}”…`)
     } catch {
       setError('The local vision model paused. Stop and restart the scan.')
@@ -207,15 +216,28 @@ export default function App() {
         width: box.width * video.videoWidth,
         height: box.height * video.videoHeight,
       }))
-      setBoxes((current) => [...matches, ...current.filter((box) => !box.id.startsWith('gemini-'))])
       const found = matches[0]
-      setLastSeen(found ? `Yes — ${found.label} is here` : `Looking for “${query.trim()}”…`)
+      if (found) {
+        geminiMatchRef.current = found
+        geminiLastSeenRef.current = Date.now()
+      }
+      const heldGemini = geminiMatchRef.current && Date.now() - geminiLastSeenRef.current < GEMINI_HOLD_MS
+        ? geminiMatchRef.current
+        : null
+      if (!heldGemini) geminiMatchRef.current = null
+      setBoxes((current) => [heldGemini, ...current.filter((box) => !box.id.startsWith('gemini-'))].filter((box): box is Box => Boolean(box)))
+      setLastSeen(heldGemini ? `Yes — ${heldGemini.label} is here` : `Looking for “${query.trim()}”…`)
     } catch {
       setGeminiReady(false)
     } finally {
       geminiBusyRef.current = false
     }
   }, [cameraReady, query])
+
+  useEffect(() => {
+    geminiMatchRef.current = null
+    geminiLastSeenRef.current = 0
+  }, [query])
 
   useEffect(() => {
     if (!cameraReady || !query.trim()) return
