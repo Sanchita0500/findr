@@ -43,6 +43,13 @@ function clamp(value: unknown, fallback = 0) {
   return Math.min(1, Math.max(0, number))
 }
 
+function normalizeCoordinate(value: unknown) {
+  const number = typeof value === 'number' && Number.isFinite(value) ? value : 0
+  // Some vision responses express normalized coordinates as 0–100 despite
+  // the schema asking for 0–1. Normalize both forms before rendering.
+  return clamp(number > 1 ? number / 100 : number)
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' })
 
@@ -61,7 +68,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     `Find every visible instance of: “${target}”.`,
     'This is a physical search task. Match the description by appearance, color, shape, and context.',
     'Do not guess or hallucinate an object that is not visible. Return an empty matches array when unsure.',
-    'For each match, return the tightest possible box around only the visible object, excluding surrounding table, floor, or background. Return x, y, width, and height normalized from 0 to 1 relative to the image.',
+    'For each match, return the tightest possible box around only the visible object, excluding surrounding table, floor, or background. Return x, y, width, and height as decimals from 0 to 1 relative to the image, never as percentages from 0 to 100.',
     'Return only the requested JSON structure.',
   ].join(' ')
 
@@ -103,17 +110,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!text) return res.status(502).json({ error: 'Gemini returned no structured result' })
 
     const parsed = JSON.parse(text) as { matches?: Array<{ label?: unknown; confidence?: unknown; box?: Record<string, unknown> }> }
-    const matches = (parsed.matches ?? []).slice(0, 5).map((match, index) => ({
-      id: `gemini-${index}`,
-      label: typeof match.label === 'string' ? match.label : target,
-      score: clamp(match.confidence, 0.6),
-      left: clamp(match.box?.x),
-      top: clamp(match.box?.y),
-      width: clamp(match.box?.width),
-      height: clamp(match.box?.height),
-      isTarget: true,
-      color: '#c7ff4a',
-    })).filter((match) => match.width > 0.01 && match.height > 0.01)
+    const matches = (parsed.matches ?? []).slice(0, 5).map((match, index) => {
+      const left = normalizeCoordinate(match.box?.x)
+      const top = normalizeCoordinate(match.box?.y)
+      return {
+        id: `gemini-${index}`,
+        label: typeof match.label === 'string' ? match.label : target,
+        score: clamp(match.confidence, 0.6),
+        left,
+        top,
+        width: Math.min(normalizeCoordinate(match.box?.width), 1 - left),
+        height: Math.min(normalizeCoordinate(match.box?.height), 1 - top),
+        isTarget: true,
+        color: '#c7ff4a',
+      }
+    }).filter((match) => match.width > 0.01 && match.height > 0.01)
 
     return res.status(200).json({ matches })
   } catch (error) {

@@ -65,6 +65,7 @@ function detectionToBox(detection: Detection, index: number, targetText: string)
 
 export default function App() {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const viewfinderRef = useRef<HTMLDivElement>(null)
   const detectorRef = useRef<ObjectDetector | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const frameRef = useRef<number | null>(null)
@@ -267,9 +268,26 @@ export default function App() {
   }, [loading, cameraReady])
 
   const displayBoxes = (demoMode ? boxes : boxes.filter((box) => box.isTarget)).map((box) => {
+    if (demoMode) return box
     const video = videoRef.current
-    if (!video?.videoWidth) return { ...box, left: 0, top: 0, width: 0, height: 0 }
-    return { ...box, left: (box.left / video.videoWidth) * 100, top: (box.top / video.videoHeight) * 100, width: (box.width / video.videoWidth) * 100, height: (box.height / video.videoHeight) * 100 }
+    const viewfinder = viewfinderRef.current
+    if (!video?.videoWidth || !video.videoHeight || !viewfinder?.clientWidth || !viewfinder.clientHeight) {
+      return { ...box, left: 0, top: 0, width: 0, height: 0 }
+    }
+
+    // The phone viewfinder is portrait, while the camera stream is usually
+    // landscape. CSS object-fit: cover crops the stream, so raw video
+    // percentages cannot be placed directly on the visible preview.
+    const scale = Math.max(viewfinder.clientWidth / video.videoWidth, viewfinder.clientHeight / video.videoHeight)
+    const renderedWidth = video.videoWidth * scale
+    const renderedHeight = video.videoHeight * scale
+    const cropX = (renderedWidth - viewfinder.clientWidth) / 2
+    const cropY = (renderedHeight - viewfinder.clientHeight) / 2
+    const left = (box.left * scale - cropX) / viewfinder.clientWidth * 100
+    const top = (box.top * scale - cropY) / viewfinder.clientHeight * 100
+    const width = box.width * scale / viewfinder.clientWidth * 100
+    const height = box.height * scale / viewfinder.clientHeight * 100
+    return { ...box, left, top, width, height }
   })
   const highlightedBox = displayBoxes.find((box) => box.isTarget)
 
@@ -283,7 +301,7 @@ export default function App() {
         <div className="scanner-card">
           <div className="scanner-header"><div className="live-label"><span className="live-pulse" /> {demoMode ? 'DEMO SCENE' : cameraReady ? 'LIVE CAMERA' : loading ? 'LOADING VISION' : 'READY TO SCAN'}</div><div className="scan-meta"><span>{geminiReady ? 'GEMINI VISION ON' : modelReady ? 'LOCAL MODEL ON' : 'VISION STANDBY'}</span><span className="battery">◒ 86%</span></div></div>
           <div className="scan-search"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="What do you want to find?" aria-label="What do you want to find" /><span className="search-hint">name, colour, or description</span></div>
-          <div className={`viewfinder ${demoMode ? 'is-demo' : ''} ${cameraReady ? 'is-live' : ''}`}>
+          <div ref={viewfinderRef} className={`viewfinder ${demoMode ? 'is-demo' : ''} ${cameraReady ? 'is-live' : ''}`}>
             <video ref={videoRef} className="camera-feed" muted playsInline />
             {demoMode && <div className="demo-room" aria-label="Demo room with laptop, bottle, backpack and glasses"><div className="demo-window" /><div className="demo-table" /><div className="demo-laptop-shape" /><div className="demo-bottle-shape" /><div className="demo-backpack-shape" /><div className="demo-glasses-shape"><i /><i /></div><span className="demo-caption">A sample desk — type a target to highlight it</span></div>}
             <div className="corner corner-tl" /><div className="corner corner-tr" /><div className="corner corner-bl" /><div className="corner corner-br" />
