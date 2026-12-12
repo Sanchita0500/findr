@@ -61,7 +61,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     `Find every visible instance of: “${target}”.`,
     'This is a physical search task. Match the description by appearance, color, shape, and context.',
     'Do not guess or hallucinate an object that is not visible. Return an empty matches array when unsure.',
-    'For each match, return one bounding box with x, y, width, and height normalized from 0 to 1 relative to the image.',
+    'For each match, return the tightest possible box around only the visible object, excluding surrounding table, floor, or background. Return x, y, width, and height normalized from 0 to 1 relative to the image.',
     'Return only the requested JSON structure.',
   ].join(' ')
 

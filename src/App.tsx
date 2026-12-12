@@ -110,7 +110,7 @@ export default function App() {
         .filter((item): item is Box => item !== null && item.score > 0.35)
       setBoxes(next)
       const found = next.find((box) => box.isTarget)
-      setLastSeen(found ? `${found.label} found nearby` : `Looking for “${query.trim()}”…`)
+      setLastSeen(found ? `Yes — ${found.label} is here` : `Looking for “${query.trim()}”…`)
     } catch {
       setError('The local vision model paused. Stop and restart the scan.')
     }
@@ -209,7 +209,7 @@ export default function App() {
       }))
       setBoxes((current) => [...matches, ...current.filter((box) => !box.id.startsWith('gemini-'))])
       const found = matches[0]
-      setLastSeen(found ? `${found.label} found nearby` : `Looking for “${query.trim()}”…`)
+      setLastSeen(found ? `Yes — ${found.label} is here` : `Looking for “${query.trim()}”…`)
     } catch {
       setGeminiReady(false)
     } finally {
@@ -244,11 +244,12 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [loading, cameraReady])
 
-  const displayBoxes = demoMode ? boxes : boxes.map((box) => {
+  const displayBoxes = (demoMode ? boxes : boxes.filter((box) => box.isTarget)).map((box) => {
     const video = videoRef.current
     if (!video?.videoWidth) return { ...box, left: 0, top: 0, width: 0, height: 0 }
     return { ...box, left: (box.left / video.videoWidth) * 100, top: (box.top / video.videoHeight) * 100, width: (box.width / video.videoWidth) * 100, height: (box.height / video.videoHeight) * 100 }
   })
+  const highlightedBox = displayBoxes.find((box) => box.isTarget)
 
   const hasTarget = Boolean(query.trim())
 
@@ -259,17 +260,18 @@ export default function App() {
       <section className="workspace">
         <div className="scanner-card">
           <div className="scanner-header"><div className="live-label"><span className="live-pulse" /> {demoMode ? 'DEMO SCENE' : cameraReady ? 'LIVE CAMERA' : loading ? 'LOADING VISION' : 'READY TO SCAN'}</div><div className="scan-meta"><span>{geminiReady ? 'GEMINI VISION ON' : modelReady ? 'LOCAL MODEL ON' : 'VISION STANDBY'}</span><span className="battery">◒ 86%</span></div></div>
+          <div className="scan-search"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="What do you want to find?" aria-label="What do you want to find" /><span className="search-hint">name, colour, or description</span></div>
           <div className={`viewfinder ${demoMode ? 'is-demo' : ''} ${cameraReady ? 'is-live' : ''}`}>
             <video ref={videoRef} className="camera-feed" muted playsInline />
             {demoMode && <div className="demo-room" aria-label="Demo room with laptop, bottle, backpack and glasses"><div className="demo-window" /><div className="demo-table" /><div className="demo-laptop-shape" /><div className="demo-bottle-shape" /><div className="demo-backpack-shape" /><div className="demo-glasses-shape"><i /><i /></div><span className="demo-caption">A sample desk — type a target to highlight it</span></div>}
             <div className="corner corner-tl" /><div className="corner corner-tr" /><div className="corner corner-bl" /><div className="corner corner-br" />
-            {displayBoxes.map((box) => box.width > 0 && <div key={box.id} className={`object-box ${box.isTarget ? 'target-box' : ''}`} style={{ left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%`, '--box-color': box.color } as React.CSSProperties}>{box.isTarget && <><span className="box-tag">{box.label} <b>{Math.round(box.score * 100)}%</b></span><span className="target-crosshair">+</span></>}</div>)}
+            {displayBoxes.map((box) => box.width > 0 && <div key={box.id} className={`object-box ${box.isTarget ? 'target-box' : ''}`} style={{ left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%`, '--box-color': box.color } as React.CSSProperties}>{box.isTarget && <><span className="box-tag">Found {box.label} <b>{Math.round(box.score * 100)}%</b></span><span className="target-crosshair">+</span><span className="target-arrow" aria-hidden="true">↗</span></>}</div>)}
+            {highlightedBox && <div className="target-callout" style={{ left: `${Math.min(78, Math.max(22, highlightedBox.left + highlightedBox.width / 2))}%`, top: `${Math.max(8, highlightedBox.top - 2)}%` }}><span className="callout-arrow" aria-hidden="true">↘</span><div><strong>Yes — {highlightedBox.label} is here</strong><small>Keep moving the camera slowly</small></div></div>}
             {(loading || cameraReady) && <div className="scan-line" />}<div className="scan-status"><span className="scan-icon">⌕</span><span>{lastSeen}</span></div><div className="frame-counter">FRAME {String(Math.floor(elapsed * 12)).padStart(4, '0')} <span>•</span> 30 FPS</div>
           </div>
-          <div className="scanner-footer"><div className="target-readout"><span className="target-icon">◎</span><div><small>SEARCH TARGET</small><strong>{hasTarget ? query : 'Nothing selected'}</strong></div></div><div className="footer-actions"><button className="secondary-btn" onClick={enterDemo}>Try demo</button><button className={`scan-btn ${cameraReady || loading ? 'stop-btn' : ''}`} onClick={cameraReady || loading ? stopScan : startScan}>{loading ? 'Stop loading' : cameraReady ? 'Stop scan' : 'Start scanning'} <span>{cameraReady || loading ? '■' : '↗'}</span></button></div></div>
+          <div className="scanner-footer"><p className="scan-help">{cameraReady ? 'Move the camera slowly until Findr points to your object.' : hasTarget ? 'Ready when you are.' : 'Enter something above, then start the camera.'}</p><div className="footer-actions"><button className="secondary-btn" onClick={enterDemo}>Try sample</button><button className={`scan-btn ${cameraReady || loading ? 'stop-btn' : ''}`} onClick={cameraReady || loading ? stopScan : startScan}>{loading ? 'Stop loading' : cameraReady ? 'Stop scan' : 'Start scanning'} <span>{cameraReady || loading ? '■' : '↗'}</span></button></div></div>
           {error && <div className="notice">{error}</div>}
         </div>
-        <aside className="search-panel"><div className="panel-label">WHAT ARE YOU LOOKING FOR?</div><div className="search-input-wrap"><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="e.g. glasses, blue bottle, keys…" aria-label="Search for any object" /><kbd>⌘ K</kbd></div><div className="free-search-note"><span>↳</span><p><strong>Search with your own words.</strong><br />Describe an object by name, color, or shape.</p></div><div className="how-it-works"><div className="panel-label">HOW FINDR WORKS</div><div className="steps"><div><span>01</span><p>Describe what you want</p></div><div><span>02</span><p>Start the camera</p></div><div><span>03</span><p>Stop when it is highlighted</p></div></div></div><div className="privacy-note"><span>◉</span><p><strong>Your space stays yours.</strong><br />Video is processed locally and never uploaded.<br /><small>Current local model covers common object classes; arbitrary items need open-vocabulary vision.</small></p></div></aside>
       </section>
       <footer className="bottom-note"><span>FINDR / 2026</span><span>Make the physical world searchable</span><span>Built for humans who misplace things <span className="heart">♥</span></span></footer>
     </main>
