@@ -23,5 +23,5 @@ The live camera requires HTTPS on a phone. Vercel gives the app an HTTPS URL aut
 
 - MediaPipe EfficientDet runs in the browser and keeps camera frames local.
 - The first version supports common detector labels such as bottle, laptop, backpack and tennis racket.
-- Glasses and a few less common items are shown in the polished demo scene so the pitch remains reliable while the custom detector is being improved.
+- The local detector is not open-vocabulary: it cannot reliably identify arbitrary items such as a specific pair of glasses from text alone. Exact arbitrary-object search needs an open-vocabulary model or a vision API integration.
 - The service worker, manifest and icon are included in `public/` for PWA installability.
