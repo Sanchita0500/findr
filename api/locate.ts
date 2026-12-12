@@ -1,3 +1,5 @@
+/// <reference types="node" />
+
 type ApiRequest = {
   method?: string
   body?: unknown
